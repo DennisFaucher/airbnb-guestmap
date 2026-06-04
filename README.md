@@ -2,7 +2,8 @@
 
 An interactive world map showing where your Airbnb guests come from. Automatically scans your Gmail for Airbnb booking confirmation emails, extracts guest hometowns, geocodes them, and plots them as pins on a zoomable map.
 
-![screenshot placeholder](https://via.placeholder.com/800x400?text=Airbnb+Guest+Map)
+<img width="1244" height="729" alt="image" src="https://github.com/user-attachments/assets/4a8af7ce-647c-4aa3-a3e3-5e46be0349f0" />
+
 
 ## Features
 
