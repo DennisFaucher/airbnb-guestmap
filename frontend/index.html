@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Airbnb Guest Map</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📖</text></svg>">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f7f7f7; }
+
+    header {
+      background: #ff385c;
+      color: white;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 2px 8px rgba(0,0,0,.2);
+      z-index: 1000;
+      position: relative;
+    }
+    header h1 { font-size: 1.2rem; font-weight: 600; }
+    header .subtitle { font-size: 0.8rem; opacity: .85; }
+
+    .controls {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    button {
+      background: white;
+      color: #ff385c;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 14px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    button:hover { opacity: .85; }
+    button:disabled { opacity: .5; cursor: default; }
+
+    #map { width: 100%; height: calc(100vh - 52px); }
+
+    /* Sidebar */
+    #sidebar {
+      position: fixed;
+      top: 52px;
+      right: 0;
+      bottom: 0;
+      width: 320px;
+      background: white;
+      box-shadow: -2px 0 12px rgba(0,0,0,.1);
+      transform: translateX(100%);
+      transition: transform .25s ease;
+      z-index: 999;
+      display: flex;
+      flex-direction: column;
+    }
+    #sidebar.open { transform: translateX(0); }
+    #sidebar-header {
+      padding: 16px;
+      border-bottom: 1px solid #eee;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    #sidebar-header h2 { font-size: 1rem; }
+    #close-sidebar { background: #eee; color: #333; padding: 4px 10px; font-size: 0.8rem; }
+
+    #add-form {
+      padding: 16px;
+      border-bottom: 1px solid #eee;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #add-form input {
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.875rem;
+      width: 100%;
+    }
+    #add-form button { background: #ff385c; color: white; width: 100%; }
+
+    #guest-list {
+      overflow-y: auto;
+      flex: 1;
+      padding: 8px 0;
+    }
+    .guest-item {
+      padding: 10px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 1px solid #f0f0f0;
+      cursor: pointer;
+    }
+    .guest-item:hover { background: #fef6f7; }
+    .guest-info { flex: 1; }
+    .guest-name { font-weight: 600; font-size: 0.875rem; color: #222; }
+    .guest-location { font-size: 0.8rem; color: #666; margin-top: 2px; }
+    .guest-date { font-size: 0.72rem; color: #aaa; margin-top: 2px; }
+    .delete-btn {
+      background: none;
+      color: #ccc;
+      padding: 2px 6px;
+      font-size: 1rem;
+      border-radius: 4px;
+      line-height: 1;
+    }
+    .delete-btn:hover { background: #fee; color: #ff385c; }
+
+    #status {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,.75);
+      color: white;
+      padding: 8px 18px;
+      border-radius: 20px;
+      font-size: 0.85rem;
+      display: none;
+      z-index: 2000;
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>🏠 Airbnb Guest Map</h1>
+    <div class="subtitle" id="guest-count">Loading…</div>
+  </div>
+  <div class="controls">
+    <button id="sync-btn" onclick="syncEmails()">Sync Gmail</button>
+    <button onclick="toggleSidebar()">Guest List</button>
+  </div>
+</header>
+
+<div id="map"></div>
+
+<div id="sidebar">
+  <div id="sidebar-header">
+    <h2>Guests</h2>
+    <button id="close-sidebar" onclick="toggleSidebar()">✕ Close</button>
+  </div>
+  <div id="add-form">
+    <input id="input-name" placeholder="Guest name (optional)"/>
+    <input id="input-location" placeholder="Location, e.g. Austin, TX"/>
+    <button onclick="addGuest()">Add manually</button>
+  </div>
+  <div id="guest-list"></div>
+</div>
+
+<div id="status"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const API = '/api';
+
+const map = L.map('map', { zoomControl: true }).setView([30, 0], 2);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  maxZoom: 18,
+}).addTo(map);
+
+const markerIcon = L.divIcon({
+  html: `<div style="width:14px;height:14px;background:#ff385c;border:2px solid white;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div>`,
+  iconSize: [14, 14],
+  iconAnchor: [7, 7],
+  className: '',
+});
+
+let markers = {};
+let guests = [];
+
+function showStatus(msg, duration = 3000) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.style.display = 'block';
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.style.display = 'none', duration);
+}
+
+async function loadGuests() {
+  const res = await fetch(`${API}/guests`);
+  guests = await res.json();
+
+  // Clear existing markers
+  Object.values(markers).forEach(m => map.removeLayer(m));
+  markers = {};
+
+  guests.forEach(g => addMarker(g));
+  renderList();
+
+  const count = guests.length;
+  document.getElementById('guest-count').textContent =
+    `${count} guest${count !== 1 ? 's' : ''} from around the world`;
+}
+
+function addMarker(g) {
+  const m = L.marker([g.lat, g.lng], { icon: markerIcon })
+    .addTo(map)
+    .bindPopup(`
+      <strong>${g.guest_name || 'Guest'}</strong><br>
+      📍 ${g.location_text}<br>
+      <small style="color:#888">${g.added_at?.split('T')[0] ?? ''}</small>
+    `);
+  markers[g.id] = m;
+}
+
+function renderList() {
+  const list = document.getElementById('guest-list');
+  if (guests.length === 0) {
+    list.innerHTML = '<div style="padding:16px;color:#aaa;font-size:.875rem">No guests yet. Sync Gmail or add manually.</div>';
+    return;
+  }
+  list.innerHTML = guests.map(g => `
+    <div class="guest-item" onclick="flyTo(${g.id})">
+      <div class="guest-info">
+        <div class="guest-name">${g.guest_name || 'Unknown guest'}</div>
+        <div class="guest-location">📍 ${g.location_text}</div>
+        <div class="guest-date">${g.added_at?.split('T')[0] ?? ''}</div>
+      </div>
+      <button class="delete-btn" onclick="deleteGuest(event, ${g.id})">✕</button>
+    </div>
+  `).join('');
+}
+
+function flyTo(id) {
+  const g = guests.find(x => x.id === id);
+  if (!g) return;
+  map.flyTo([g.lat, g.lng], 6, { duration: 1.2 });
+  markers[id]?.openPopup();
+}
+
+async function deleteGuest(e, id) {
+  e.stopPropagation();
+  if (!confirm('Remove this guest?')) return;
+  await fetch(`${API}/guests/${id}`, { method: 'DELETE' });
+  await loadGuests();
+}
+
+async function addGuest() {
+  const location = document.getElementById('input-location').value.trim();
+  const name = document.getElementById('input-name').value.trim();
+  if (!location) return;
+
+  showStatus('Geocoding…', 30000);
+  const res = await fetch(`${API}/guests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ location, guest_name: name }),
+  });
+
+  if (res.ok) {
+    document.getElementById('input-location').value = '';
+    document.getElementById('input-name').value = '';
+    showStatus('Guest added!');
+    await loadGuests();
+  } else {
+    const err = await res.json();
+    showStatus(`Error: ${err.detail}`);
+  }
+}
+
+async function syncEmails() {
+  const btn = document.getElementById('sync-btn');
+  btn.disabled = true;
+  btn.textContent = 'Syncing…';
+  showStatus('Scanning Gmail…', 60000);
+  try {
+    const res = await fetch(`${API}/sync`, { method: 'POST' });
+    const data = await res.json();
+    if (res.ok) {
+      showStatus(`Done: ${data.added} added, ${data.skipped} skipped`);
+      await loadGuests();
+    } else {
+      showStatus(`Error: ${data.detail}`);
+    }
+  } catch (e) {
+    showStatus(`Error: ${e.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Sync Gmail';
+  }
+}
+
+function toggleSidebar() {
+  document.getElementById('sidebar').classList.toggle('open');
+}
+
+loadGuests();
+</script>
+</body>
+</html>
